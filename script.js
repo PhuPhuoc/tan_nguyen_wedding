@@ -13,6 +13,9 @@
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   const music = document.getElementById("bgMusic");
   const musicToggle = document.getElementById("musicToggle");
+  const wishesChat = document.getElementById("wishesChat");
+  const WISHES_API_URL =
+    "https://script.google.com/macros/s/AKfycbx606XjcBd3qqCiHmRgfE-S6G-AubQTOhzlzHTTDMTwTLuTS7tOTyC-7LLdAQM8HaTBYg/exec";
   const MUSIC_VOLUME = 0.72;
   let musicStarted = false;
   let musicFadeTimer = 0;
@@ -182,6 +185,7 @@
     if (opened) return;
     opened = true;
     startMusic();
+    loadWishes();
 
     cover.classList.add("is-opening");
     trigger.setAttribute("aria-expanded", "true");
@@ -483,12 +487,232 @@
     updateParallax();
   }
 
-  /* ---------- RSVP (local UI only) ---------- */
+  /* ---------- Wishes from Google Sheet ---------- */
+
+  let serverWishes = [];
+  let submittedWishes = [];
+  let wishesLoaded = false;
+  let wishesLoading = false;
+
+  function formatWishTime(value) {
+    if (!value) return "";
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "";
+    try {
+      return new Intl.DateTimeFormat("vi-VN", {
+        hour: "2-digit",
+        minute: "2-digit",
+        day: "2-digit",
+        month: "2-digit",
+      }).format(date);
+    } catch (error) {
+      return "";
+    }
+  }
+
+  function normalizeWishes(data) {
+    if (!Array.isArray(data)) return [];
+    return data
+      .map(function (item) {
+        if (!item) return null;
+        const comment = String(item.comment || "").trim();
+        if (!comment) return null;
+        return {
+          name: String(item.name || "").trim() || "Khách mời",
+          comment: comment,
+          timestamp: item.timestamp || "",
+        };
+      })
+      .filter(Boolean);
+  }
+
+  function getWishes() {
+    const seen = new Set();
+    const merged = [];
+
+    serverWishes.concat(submittedWishes).forEach(function (wish) {
+      const key = (wish.name + "\u0000" + wish.comment).toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      merged.push(wish);
+    });
+
+    merged.sort(function (a, b) {
+      const aTime = Date.parse(a.timestamp);
+      const bTime = Date.parse(b.timestamp);
+      if (!Number.isFinite(aTime) || !Number.isFinite(bTime)) return 0;
+      return aTime - bTime;
+    });
+
+    return merged;
+  }
+
+  function showWishesMessage(message, allowRetry) {
+    if (!wishesChat) return;
+    wishesChat.textContent = "";
+
+    const status = document.createElement("p");
+    status.className = "wishes__status";
+    status.textContent = message;
+    wishesChat.appendChild(status);
+
+    if (allowRetry) {
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.className = "wishes__retry";
+      retry.textContent = "Thử lại";
+      retry.addEventListener("click", function () {
+        loadWishes(true);
+      });
+      wishesChat.appendChild(retry);
+    }
+  }
+
+  function createWishNode(wish, index) {
+    const item = document.createElement("article");
+    item.className = "wish";
+    item.style.setProperty("--d", Math.min(index, 8) * 0.045 + "s");
+
+    const initial = Array.from(wish.name)[0] || "K";
+    const avatar = document.createElement("span");
+    avatar.className = "wish__avatar";
+    avatar.setAttribute("aria-hidden", "true");
+    avatar.textContent = initial.toLocaleUpperCase("vi");
+
+    const bubble = document.createElement("div");
+    bubble.className = "wish__bubble";
+
+    const name = document.createElement("p");
+    name.className = "wish__name";
+    name.textContent = wish.name;
+
+    const text = document.createElement("p");
+    text.className = "wish__text";
+    text.textContent = wish.comment;
+
+    bubble.appendChild(name);
+    bubble.appendChild(text);
+
+    if (wish.timestamp) {
+      const date = new Date(wish.timestamp);
+      if (!Number.isNaN(date.getTime())) {
+        const time = document.createElement("time");
+        time.className = "wish__time";
+        time.dateTime = date.toISOString();
+        time.textContent = formatWishTime(wish.timestamp);
+        bubble.appendChild(time);
+      }
+    }
+
+    item.appendChild(avatar);
+    item.appendChild(bubble);
+    return item;
+  }
+
+  function renderWishes(scrollToEnd) {
+    if (!wishesChat) return;
+
+    const wishes = getWishes();
+    if (!wishes.length) {
+      showWishesMessage(
+        "Chưa có lời chúc nào. Hãy gửi lời chúc đầu tiên nhé!"
+      );
+      return;
+    }
+
+    wishesChat.textContent = "";
+    const fragment = document.createDocumentFragment();
+    wishes.forEach(function (wish, index) {
+      fragment.appendChild(createWishNode(wish, index));
+    });
+    wishesChat.appendChild(fragment);
+
+    if (scrollToEnd) {
+      window.requestAnimationFrame(function () {
+        wishesChat.scrollTop = wishesChat.scrollHeight;
+      });
+    }
+  }
+
+  function addSubmittedWish(name, comment) {
+    const text = String(comment || "").trim();
+    if (!text) return;
+    submittedWishes.push({
+      name: String(name || "").trim() || "Khách mời",
+      comment: text,
+      timestamp: new Date().toISOString(),
+    });
+    renderWishes(true);
+  }
+
+  async function loadWishes(force) {
+    if (!wishesChat || wishesLoading || (wishesLoaded && !force)) return;
+
+    wishesLoading = true;
+    if (!getWishes().length) {
+      showWishesMessage("Đang tải lời chúc...");
+    }
+
+    const controller = new AbortController();
+    const timeout = window.setTimeout(function () {
+      controller.abort();
+    }, 15000);
+
+    try {
+      const response = await fetch(WISHES_API_URL, {
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      if (!response.ok) throw new Error("HTTP " + response.status);
+
+      const payload = await response.json();
+      if (
+        !payload ||
+        (payload.status && payload.status !== "success") ||
+        !Array.isArray(payload.data)
+      ) {
+        throw new Error("Invalid wishes response");
+      }
+
+      serverWishes = normalizeWishes(payload.data);
+      wishesLoaded = true;
+      renderWishes();
+    } catch (error) {
+      wishesLoaded = false;
+      if (getWishes().length) {
+        renderWishes();
+      } else {
+        showWishesMessage("Không tải được lời chúc. Vui lòng thử lại.", true);
+      }
+    } finally {
+      window.clearTimeout(timeout);
+      wishesLoading = false;
+    }
+  }
+
+  /* ---------- RSVP + Apps Script API ---------- */
 
   const rsvpForm = document.getElementById("rsvpForm");
   const rsvpSuccess = document.getElementById("rsvpSuccess");
   const rsvpSuccessText = document.getElementById("rsvpSuccessText");
+  const rsvpError = document.getElementById("rsvpError");
+  const rsvpSubmit = rsvpForm
+    ? rsvpForm.querySelector(".rsvp__submit")
+    : null;
   const guestCount = document.getElementById("guestCount");
+  const defaultRsvpSubmitText = rsvpSubmit
+    ? rsvpSubmit.textContent
+    : "Gửi xác nhận";
+
+  let rsvpSending = false;
+
+  function setRsvpBusy(busy) {
+    rsvpSending = busy;
+    if (!rsvpSubmit) return;
+    rsvpSubmit.disabled = busy;
+    rsvpSubmit.textContent = busy ? "Đang gửi..." : defaultRsvpSubmitText;
+    rsvpForm.setAttribute("aria-busy", busy ? "true" : "false");
+  }
 
   function syncAttendance() {
     if (!rsvpForm || !guestCount) return;
@@ -499,38 +723,104 @@
     if (!attending) guestCount.value = "";
   }
 
+  async function sendRsvpToApi(rsvp) {
+    const body = JSON.stringify({
+      name: rsvp.name,
+      confirm: rsvp.attending ? "Yes" : "No",
+      comment: rsvp.comment,
+      attendees: rsvp.attending ? rsvp.guests : 0,
+    });
+
+    const controller = new AbortController();
+    const timeout = window.setTimeout(function () {
+      controller.abort();
+    }, 15000);
+
+    try {
+      const response = await fetch(WISHES_API_URL, {
+        method: "POST",
+        // Apps Script does not answer CORS preflight, so keep the
+        // JSON body under a safelisted content type. doPost still
+        // reads it from e.postData.contents.
+        headers: {
+          "Content-Type": "text/plain;charset=UTF-8",
+        },
+        body: body,
+        cache: "no-store",
+        redirect: "follow",
+        signal: controller.signal,
+      });
+
+      if (!response.ok) throw new Error("HTTP " + response.status);
+
+      const text = await response.text();
+      if (!text) return;
+
+      let result = null;
+      try {
+        result = JSON.parse(text);
+      } catch (error) {
+        return;
+      }
+
+      if (result && result.status && result.status !== "success") {
+        throw new Error(result.message || "API error");
+      }
+    } finally {
+      window.clearTimeout(timeout);
+    }
+  }
+
   if (rsvpForm) {
     rsvpForm.addEventListener("change", function (event) {
       if (event.target.name === "attendance") syncAttendance();
     });
 
-    rsvpForm.addEventListener("submit", function (event) {
+    rsvpForm.addEventListener("submit", async function (event) {
       event.preventDefault();
-      if (!rsvpForm.reportValidity()) return;
+      if (rsvpSending || !rsvpForm.reportValidity()) return;
 
       const data = new FormData(rsvpForm);
       const name = String(data.get("name") || "").trim();
+      const comment = String(data.get("comment") || "").trim();
       const attending = data.get("attendance") === "yes";
-      const guests = Number(data.get("guests") || 1);
+      const guests = Number(data.get("guests") || 0);
 
-      if (attending) {
-        rsvpSuccessText.textContent =
-          `Cảm ơn ${name}! Gia đình rất mong được đón tiếp bạn` +
-          (guests > 1 ? ` cùng ${guests} người` : "") +
-          " trong ngày vui.";
-      } else {
-        rsvpSuccessText.textContent =
-          `Cảm ơn ${name} đã phản hồi. Gia đình rất tiếc khi không thể đón tiếp bạn trong ngày vui.`;
+      if (rsvpError) rsvpError.hidden = true;
+      setRsvpBusy(true);
+
+      try {
+        await sendRsvpToApi({ name, comment, attending, guests });
+
+        if (attending) {
+          rsvpSuccessText.textContent =
+            `Cảm ơn ${name}! Gia đình rất mong được đón tiếp bạn` +
+            (guests > 1 ? ` cùng ${guests} người` : "") +
+            " trong ngày vui.";
+        } else {
+          rsvpSuccessText.textContent =
+            `Cảm ơn ${name} đã phản hồi. Gia đình rất tiếc khi không thể đón tiếp bạn trong ngày vui.`;
+        }
+
+        addSubmittedWish(name, comment);
+
+        rsvpForm.hidden = true;
+        rsvpSuccess.hidden = false;
+        rsvpSuccess.setAttribute("tabindex", "-1");
+        rsvpSuccess.focus({ preventScroll: true });
+        rsvpSuccess.scrollIntoView({
+          block: "nearest",
+          behavior: reduceMotion.matches ? "auto" : "smooth",
+        });
+      } catch (error) {
+        if (rsvpError) {
+          rsvpError.textContent =
+            "Chưa gửi được xác nhận. Vui lòng kiểm tra kết nối và thử lại.";
+          rsvpError.hidden = false;
+        }
+      } finally {
+        setRsvpBusy(false);
       }
-
-      rsvpForm.hidden = true;
-      rsvpSuccess.hidden = false;
-      rsvpSuccess.setAttribute("tabindex", "-1");
-      rsvpSuccess.focus({ preventScroll: true });
-      rsvpSuccess.scrollIntoView({
-        block: "nearest",
-        behavior: reduceMotion.matches ? "auto" : "smooth",
-      });
     });
 
     syncAttendance();

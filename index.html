@@ -191,6 +191,10 @@
                 <span>Họ và tên</span>
                 <input type="text" id="guestName" name="name" placeholder="Nhập tên của bạn" autocomplete="name" required>
               </label>
+              <label class="field">
+                <span>Lời chúc</span>
+                <textarea id="guestComment" name="comment" rows="4" maxlength="500" placeholder="Gửi lời chúc đến cô dâu và chú rể..."></textarea>
+              </label>
               <fieldset class="field rsvp__choice">
                 <legend>Bạn sẽ tham dự chứ?</legend>
                 <label><input type="radio" name="attendance" value="yes" checked> <span>Có, tôi sẽ tham dự</span></label>
@@ -210,10 +214,22 @@
               </label>
               <button type="submit" class="rsvp__submit">Gửi xác nhận</button>
             </form>
+            <p class="rsvp__error" id="rsvpError" role="alert" hidden></p>
             <div class="rsvp__success" id="rsvpSuccess" role="status" hidden>
               <p class="rsvp__success-title">Cảm ơn bạn!</p>
               <p class="rsvp__success-text" id="rsvpSuccessText"></p>
             </div>
+          </div>
+        </section>
+
+        <section class="wishes reveal" aria-label="Lời chúc gửi yêu thương">
+          <div class="wishes__head">
+            <p class="wishes__eyebrow">GỬI YÊU THƯƠNG</p>
+            <h2 class="wishes__title script">Wishes</h2>
+            <p class="wishes__subtitle">Những lời yêu thương gửi đến ngày vui của chúng tôi.</p>
+          </div>
+          <div class="wishes__chat" id="wishesChat">
+            <p class="wishes__status">Đang tải lời chúc...</p>
           </div>
         </section>
 
